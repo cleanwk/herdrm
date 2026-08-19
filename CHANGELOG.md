@@ -7,6 +7,21 @@ the Sparkle update description — a release without a section here fails CI.
 
 ## [Unreleased]
 
+### Added
+- Workspace tabs and split panes: selecting a space (or an agent) shows that
+  workspace's tab strip, and each tab tiles every pane the way herdr does —
+  split right/down from the pane header, tab bar, or a right-click. ⌘T opens a
+  new tab.
+
+### Fixed
+- Right-click on sidebar spaces/agents and on live terminals now shows a
+  context menu (SwiftUI `Button` was swallowing the event; mouse-reporting
+  TUIs were eating the terminal click).
+
+### Changed
+- GitHub releases and the Sparkle feed now ship a notarized drag-to-Applications
+  DMG (`herdrm-x.y.z.dmg`) instead of a zip.
+
 ## [0.2.3] - 2026-08-19
 
 ### Added

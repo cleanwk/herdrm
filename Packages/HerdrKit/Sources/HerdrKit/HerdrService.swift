@@ -180,6 +180,15 @@ public actor HerdrService {
 
     /// Creates a tab (optionally in a workspace/cwd) and returns the new pane id.
     public func createTab(workspaceID: String?, cwd: String?, label: String?) async throws -> String {
+        try await createTabDetails(workspaceID: workspaceID, cwd: cwd, label: label).paneID
+    }
+
+    /// Same as `createTab`, but also returns the tab id when the server sends one.
+    public func createTabDetails(
+        workspaceID: String?,
+        cwd: String?,
+        label: String?
+    ) async throws -> CreatedTab {
         var params: [String: JSONValue] = ["focus": .bool(false)]
         if let workspaceID { params["workspace_id"] = .string(workspaceID) }
         if let cwd { params["cwd"] = .string(cwd) }
@@ -187,7 +196,52 @@ public actor HerdrService {
         let result = try await client().request(method: "tab.create", params: .object(params))
         guard let paneID = result["root_pane"]?["pane_id"]?.stringValue
         else { throw HerdrError.malformedResponse("tab.create returned no root_pane.pane_id") }
-        return paneID
+        return CreatedTab(tabID: result["tab"]?["tab_id"]?.stringValue, paneID: paneID)
+    }
+
+    public func focusTab(tabID: String) async throws {
+        _ = try await client().request(
+            method: "tab.focus",
+            params: .object(["tab_id": .string(tabID)])
+        )
+    }
+
+    public func renameTab(tabID: String, label: String) async throws {
+        _ = try await client().request(
+            method: "tab.rename",
+            params: .object([
+                "tab_id": .string(tabID),
+                "label": .string(label),
+            ])
+        )
+    }
+
+    public func closeTab(tabID: String) async throws {
+        _ = try await client().request(
+            method: "tab.close",
+            params: .object(["tab_id": .string(tabID)])
+        )
+    }
+
+    /// Splits `paneID` and returns the new sibling pane id.
+    public func splitPane(
+        paneID: String,
+        direction: SplitDirection,
+        ratio: Double? = nil,
+        cwd: String? = nil,
+        focus: Bool = false
+    ) async throws -> String {
+        var params: [String: JSONValue] = [
+            "target_pane_id": .string(paneID),
+            "direction": .string(direction.rawValue),
+            "focus": .bool(focus),
+        ]
+        if let ratio { params["ratio"] = .number(ratio) }
+        if let cwd { params["cwd"] = .string(cwd) }
+        let result = try await client().request(method: "pane.split", params: .object(params))
+        guard let newID = result["pane"]?["pane_id"]?.stringValue
+        else { throw HerdrError.malformedResponse("pane.split returned no pane.pane_id") }
+        return newID
     }
 
     public func startAgent(

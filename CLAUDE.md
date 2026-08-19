@@ -32,8 +32,9 @@ the Makefile passes it.
 
 Repo: github.com/missuo/herdrm. Push a `v*` tag → `.github/workflows/release.yml`
 builds Release (Developer ID: MOE AI LLC, hardened runtime), notarizes via
-notarytool, staples, Sparkle-signs the zip, generates `appcast.xml`, and
-publishes both as a GitHub release. Secrets: MACOS_CERTIFICATE_P12/_PASSWORD,
+notarytool, staples, packages a drag-to-Applications DMG, notarizes/staples the
+DMG, Sparkle-signs it, generates `appcast.xml`, and publishes both as a GitHub
+release. Secrets: MACOS_CERTIFICATE_P12/_PASSWORD,
 APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD, SPARKLE_PRIVATE_KEY (EdDSA private
 key also lives in the local login Keychain; public key is pinned in project.yml).
 Sparkle feed: the release asset `appcast.xml` at `releases/latest/download/`.
@@ -53,8 +54,12 @@ auto-bumped after each release.
   pane-scoped (require `pane_id`) and cannot be subscribed globally — status changes
   arrive globally as `pane.updated`. Full global kind list: `HerdrEvent.allKinds`.
 - Terminal attach: `herdr agent attach <pane_id> --takeover` (takes the pane over from
-  other attached clients). Remote devices run it through `ssh -tt` with PATH prepended
-  (`sshd` exec is not a login shell; herdr lives in `/opt/homebrew/bin` on macOS hosts).
+ other attached clients). Remote devices run it through `ssh -tt` with PATH prepended
+ (`sshd` exec is not a login shell; herdr lives in `/opt/homebrew/bin` on macOS hosts).
+- Workspace UI: `session.snapshot` includes `tabs` and `layouts` (pane rects + split
+ ratios). `tab.create` / `tab.focus` / `tab.rename` / `tab.close` manage the tab strip;
+ `pane.split` with `direction` `right`|`down` adds a sibling pane. Right-click is
+ handled natively (herdr TUI's `right_click` passthrough does not apply).
 - Agent status buckets sort Blocked > Done > Working > Idle (matches Heeler).
 
 Reference repos: `~/Projects/herdr` (server source), `~/Projects/Heeler` (iOS client,

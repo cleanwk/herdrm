@@ -35,6 +35,18 @@ final class LocalSocketTests: XCTestCase {
         // snapshot and dedicated list endpoints must agree
         XCTAssertEqual(Set(snapshot.agents.map(\.paneID)), Set(agents.map(\.paneID)))
         XCTAssertEqual(Set(snapshot.workspaces.map(\.workspaceID)), Set(workspaces.map(\.workspaceID)))
+        if let tabs = snapshot.tabs {
+            let workspaceIDs = Set(workspaces.map(\.workspaceID))
+            for tab in tabs {
+                XCTAssertTrue(workspaceIDs.contains(tab.workspaceID), "tab \(tab.tabID) has unknown workspace")
+            }
+        }
+        if let layouts = snapshot.layouts {
+            let tabIDs = Set((snapshot.tabs ?? []).map(\.tabID))
+            for layout in layouts where !tabIDs.isEmpty {
+                XCTAssertTrue(tabIDs.contains(layout.tabID), "layout for unknown tab \(layout.tabID)")
+            }
+        }
         // every agent belongs to a listed workspace
         let workspaceIDs = Set(workspaces.map(\.workspaceID))
         for agent in agents {

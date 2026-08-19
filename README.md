@@ -31,8 +31,12 @@ working, blocked, or done. **herdrm** puts a native macOS window on top of it:
   where each row lives, and the bottom-left switcher filters by device.
 - **Spaces & Agents sidebar** — every herdr workspace and every agent
   (claude, codex, gemini, grok, opencode, …) with live status: blocked agents
-  bubble to the top, working ones spin, done ones get a check.
-- **Live terminal** — selecting an agent attaches directly to its PTY
+  bubble to the top, working ones spin, done ones get a check. Right-click a
+  space for New Tab / Rename / Close; right-click an agent to split or close it.
+- **Tabs & split panes** — opening a space shows its herdr tabs. Each tab
+  tiles every pane in that tab (side-by-side or stacked), with split / close
+  on the pane header and via right-click. ⌘T creates a tab.
+- **Live terminal** — every visible pane attaches directly to its PTY
   (`herdr agent attach`). Full TUI, precise cursor, no chat wrapper.
 - **Notifications** — a system notification when any agent on any device
   finishes or needs your input; clicking it jumps straight to that agent.
@@ -61,8 +65,8 @@ brew install owo-network/brew/herdrm
 
 ### Manual
 
-Download the latest `herdrm-x.y.z.zip` from
-[Releases](https://github.com/missuo/herdrm/releases), unzip, and drag
+Download the latest `herdrm-x.y.z.dmg` from
+[Releases](https://github.com/missuo/herdrm/releases), open it, and drag
 `herdrm.app` into `/Applications`. Either way the app updates itself from then on.
 
 ## Build from source

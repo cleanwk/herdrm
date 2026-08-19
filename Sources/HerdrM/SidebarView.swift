@@ -1,3 +1,4 @@
+import AppKit
 import HerdrKit
 import SwiftUI
 
@@ -75,15 +76,6 @@ struct SidebarView: View {
                     allSpacesRow
                     ForEach(model.visibleSpaces) { entry in
                         spaceRow(entry)
-                            .contextMenu {
-                                Button("Rename Space…") {
-                                    model.spaceToRename = entry
-                                }
-                                Divider()
-                                Button("Close Space \"\(entry.workspace.label)\"…", role: .destructive) {
-                                    model.requestCloseSpace(entry)
-                                }
-                            }
                     }
 
                     Spacer().frame(height: 10)
@@ -98,11 +90,6 @@ struct SidebarView: View {
                     }
                     ForEach(model.visibleAgents) { entry in
                         agentRow(entry)
-                            .contextMenu {
-                                Button("Close Agent…", role: .destructive) {
-                                    model.requestClosePane(entry.ref, name: entry.agent.title)
-                                }
-                            }
                     }
                 }
                 .padding(.horizontal, 10)
@@ -160,96 +147,120 @@ struct SidebarView: View {
 
     private var allSpacesRow: some View {
         let selected = model.selectedSpace == nil
-        return Button {
-            model.selectSpace(nil)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "square.grid.2x2")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(selected ? Theme.textSecondary : Theme.textTertiary)
-                Text("All Spaces")
-                    .font(.system(size: 13))
-                    .foregroundStyle(selected ? Theme.text : Theme.textSecondary)
-                Spacer()
-                Text("\(model.scopeAgentCount)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.textGhost)
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 30)
-            .contentShape(Rectangle())
+        return HStack(spacing: 8) {
+            Image(systemName: "square.grid.2x2")
+                .font(.system(size: 11.5))
+                .foregroundStyle(selected ? Theme.textSecondary : Theme.textTertiary)
+            Text("All Spaces")
+                .font(.system(size: 13))
+                .foregroundStyle(selected ? Theme.text : Theme.textSecondary)
+            Spacer()
+            Text("\(model.scopeAgentCount)")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.textGhost)
         }
-        .buttonStyle(SidebarRowButtonStyle(selected: selected))
+        .padding(.horizontal, 8)
+        .frame(height: 30)
+        .contentShape(Rectangle())
+        .onTapGesture { model.selectSpace(nil) }
+        .background(
+            RoundedRectangle(cornerRadius: 7)
+                .fill(selected ? AnyShapeStyle(Theme.itemWashSelected) : AnyShapeStyle(.clear))
+        )
     }
 
     private func spaceRow(_ entry: AppModel.SpaceEntry) -> some View {
         let selected = model.selectedSpace == entry.ref
-        return Button {
-            model.selectSpace(entry.ref)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "folder")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(selected ? Theme.textSecondary : Theme.textTertiary)
-                Text(entry.workspace.label)
-                    .font(.system(size: 13))
-                    .foregroundStyle(selected ? Theme.text : Theme.textSecondary)
-                    .lineLimit(1)
-                Spacer()
-                if model.showsDeviceBadges {
-                    deviceBadge(entry.device)
-                }
-                Text("\(model.agentCount(in: entry))")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.textGhost)
+        return HStack(spacing: 8) {
+            Image(systemName: "folder")
+                .font(.system(size: 11.5))
+                .foregroundStyle(selected ? Theme.textSecondary : Theme.textTertiary)
+            Text(entry.workspace.label)
+                .font(.system(size: 13))
+                .foregroundStyle(selected ? Theme.text : Theme.textSecondary)
+                .lineLimit(1)
+            Spacer()
+            if model.showsDeviceBadges {
+                deviceBadge(entry.device)
             }
-            .padding(.horizontal, 8)
-            .frame(height: 30)
-            .contentShape(Rectangle())
+            Text("\(model.agentCount(in: entry))")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.textGhost)
         }
-        .buttonStyle(SidebarRowButtonStyle(selected: selected))
+        .padding(.horizontal, 8)
+        .frame(height: 30)
+        .contentShape(Rectangle())
+        .onTapGesture { model.selectSpace(entry.ref) }
+        .background(
+            RoundedRectangle(cornerRadius: 7)
+                .fill(selected ? AnyShapeStyle(Theme.itemWashSelected) : AnyShapeStyle(.clear))
+        )
+        .overlay(
+            RightClickMenuView {
+                let menu = NSMenu()
+                menu.addItem(MenuAction.item("New Tab") { model.createTab(in: entry.ref) })
+                menu.addItem(MenuAction.item("Rename Space…") { model.spaceToRename = entry })
+                menu.addItem(.separator())
+                menu.addItem(MenuAction.item("Close Space \"\(entry.workspace.label)\"…") {
+                    model.requestCloseSpace(entry)
+                })
+                return menu
+            }
+        )
     }
 
     private func agentRow(_ entry: AppModel.AgentEntry) -> some View {
         let agent = entry.agent
         let selected = model.selectedPane == entry.ref
-        return Button {
-            model.selectedPane = entry.ref
-        } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(agent.title)
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(Theme.text)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    statusGlyph(agent.status)
-                }
-                HStack(spacing: 5) {
-                    AgentKindBadge(kind: agent.agent)
-                    Text("·")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Theme.textGhost)
-                    Image(systemName: "folder")
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(Theme.textTertiary)
-                    Text(model.spaceName(deviceID: entry.device.id, workspaceID: agent.workspaceID))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Theme.textTertiary)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    trailingDetail(agent)
-                    if model.showsDeviceBadges {
-                        deviceBadge(entry.device)
-                    }
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(agent.title)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                statusGlyph(agent.status)
+            }
+            HStack(spacing: 5) {
+                AgentKindBadge(kind: agent.agent)
+                Text("·")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.textGhost)
+                Image(systemName: "folder")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Theme.textTertiary)
+                Text(model.spaceName(deviceID: entry.device.id, workspaceID: agent.workspaceID))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.textTertiary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                trailingDetail(agent)
+                if model.showsDeviceBadges {
+                    deviceBadge(entry.device)
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 7)
-            .frame(height: 51)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(SidebarRowButtonStyle(selected: selected))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .frame(height: 51)
+        .contentShape(Rectangle())
+        .onTapGesture { model.selectAgent(entry) }
+        .background(
+            RoundedRectangle(cornerRadius: 7)
+                .fill(selected ? AnyShapeStyle(Theme.itemWashSelected) : AnyShapeStyle(.clear))
+        )
+        .overlay(
+            RightClickMenuView {
+                let menu = NSMenu()
+                menu.addItem(MenuAction.item("Split Right") { model.splitPane(entry.ref, direction: .right) })
+                menu.addItem(MenuAction.item("Split Down") { model.splitPane(entry.ref, direction: .down) })
+                menu.addItem(.separator())
+                menu.addItem(MenuAction.item("Close Agent…") {
+                    model.requestClosePane(entry.ref, name: entry.agent.title)
+                })
+                return menu
+            }
+        )
     }
 
     /// Tinted name chip marking which device a row belongs to.
@@ -446,6 +457,22 @@ struct DevicePopover: View {
                         }
                     }
                 }
+                .overlay {
+                    if !device.isLocal {
+                        RightClickMenuView {
+                            let menu = NSMenu()
+                            menu.addItem(MenuAction.item("Edit \(device.name)…") {
+                                isPresented = false
+                                model.deviceToEdit = device
+                            })
+                            menu.addItem(MenuAction.item("Remove \(device.name)") {
+                                isPresented = false
+                                model.removeDevice(device)
+                            })
+                            return menu
+                        }
+                    }
+                }
             }
 
             Rectangle()
@@ -513,37 +540,35 @@ struct DevicePopoverRow: View {
     }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 9) {
-                DeviceIcon(osID: device.osID, isLocal: device.isLocal, size: 13)
-                    .foregroundStyle(isActive ? Theme.text : Theme.textSecondary)
-                    .frame(width: 16)
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text(device.name)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.text)
-                        Circle()
-                            .fill(dotColor)
-                            .frame(width: 6, height: 6)
-                    }
-                    Text(device.subtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.textTertiary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                if isActive {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .bold))
+        HStack(spacing: 9) {
+            DeviceIcon(osID: device.osID, isLocal: device.isLocal, size: 13)
+                .foregroundStyle(isActive ? Theme.text : Theme.textSecondary)
+                .frame(width: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    Text(device.name)
+                        .font(.system(size: 13))
                         .foregroundStyle(Theme.text)
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 6, height: 6)
                 }
+                Text(device.subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.textTertiary)
+                    .lineLimit(1)
             }
-            .padding(.horizontal, 9)
-            .frame(height: 42)
-            .contentShape(Rectangle())
+            Spacer(minLength: 0)
+            if isActive {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.text)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 9)
+        .frame(height: 42)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: action)
         .background(
             RoundedRectangle(cornerRadius: 6)
                 .fill(hovered || isActive ? AnyShapeStyle(Theme.itemWashSelected) : AnyShapeStyle(.clear))

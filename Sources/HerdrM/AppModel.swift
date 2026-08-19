@@ -20,12 +20,19 @@ struct SpaceRef: Hashable {
     let workspaceID: String
 }
 
+struct TabRef: Hashable {
+    let deviceID: UUID
+    let tabID: String
+}
+
 /// Live state for one device's herdr session.
 struct DeviceSessionState {
     var connection: ConnectionState = .idle
     var agents: [AgentInfo] = []
     var workspaces: [WorkspaceInfo] = []
+    var tabs: [TabInfo] = []
     var panes: [PaneInfo] = []
+    var layouts: [PaneLayoutSnapshot] = []
     var agentKinds: [String] = []
     var installedAgentKinds: [String] = []
 }
@@ -44,6 +51,7 @@ final class AppModel: ObservableObject {
     @Published var deviceFilter: UUID?
     @Published var sessions: [UUID: DeviceSessionState] = [:]
     @Published var selectedSpace: SpaceRef?
+    @Published var selectedTab: TabRef?
     @Published var selectedPane: PaneRef?
 
     @Published var showAddDevice = false
@@ -55,6 +63,7 @@ final class AppModel: ObservableObject {
     @Published var deviceToEdit: Device?
     @Published var sshAuthenticationRequest: SSHAuthenticationRequest?
     @Published var spaceToRename: SpaceEntry?
+    @Published var tabToRename: TabEntry?
     /// Transient action failures: shown as an alert, never by tearing down sessions.
     @Published var actionError: String?
 
@@ -124,6 +133,14 @@ final class AppModel: ObservableObject {
         var ref: SpaceRef { SpaceRef(deviceID: device.id, workspaceID: workspace.workspaceID) }
     }
 
+    struct TabEntry: Identifiable {
+        let device: Device
+        let tab: TabInfo
+
+        var id: String { "\(device.id.uuidString)-\(tab.tabID)" }
+        var ref: TabRef { TabRef(deviceID: device.id, tabID: tab.tabID) }
+    }
+
     var visibleSpaces: [SpaceEntry] {
         devicesInScope.flatMap { device in
             session(device.id).workspaces.map { SpaceEntry(device: device, workspace: $0) }
@@ -167,6 +184,99 @@ final class AppModel: ObservableObject {
         session(deviceID).workspaces.first { $0.workspaceID == workspaceID }?.label ?? workspaceID
     }
 
+    func paneInfo(_ ref: PaneRef) -> PaneInfo? {
+        session(ref.deviceID).panes.first { $0.paneID == ref.paneID }
+    }
+
+    func paneTitle(_ ref: PaneRef) -> String {
+        if let pane = paneInfo(ref) { return pane.title }
+        if let agent = session(ref.deviceID).agents.first(where: { $0.paneID == ref.paneID }) {
+            return agent.title
+        }
+        return ref.paneID
+    }
+
+    /// Workspace shown in the detail pane: the sidebar space filter, or the
+    /// workspace that owns the selected pane/agent.
+    var presentedSpace: SpaceRef? {
+        if let selectedSpace { return selectedSpace }
+        if let pane = selectedPane, let info = paneInfo(pane) {
+            return SpaceRef(deviceID: pane.deviceID, workspaceID: info.workspaceID)
+        }
+        if let entry = selectedEntry {
+            return SpaceRef(deviceID: entry.device.id, workspaceID: entry.agent.workspaceID)
+        }
+        return nil
+    }
+
+    var presentedSpaceEntry: SpaceEntry? {
+        guard let space = presentedSpace, let device = device(space.deviceID),
+              let workspace = session(space.deviceID).workspaces.first(where: { $0.workspaceID == space.workspaceID })
+        else { return nil }
+        return SpaceEntry(device: device, workspace: workspace)
+    }
+
+    func tabs(in space: SpaceRef) -> [TabInfo] {
+        let listed = session(space.deviceID).tabs
+            .filter { $0.workspaceID == space.workspaceID }
+            .sorted { ($0.number ?? 0) < ($1.number ?? 0) }
+        if !listed.isEmpty { return listed }
+
+        let grouped = Dictionary(
+            grouping: session(space.deviceID).panes.filter { $0.workspaceID == space.workspaceID },
+            by: { $0.tabID ?? $0.paneID }
+        )
+        return grouped.keys.sorted().enumerated().map { index, tabID in
+            let panes = grouped[tabID] ?? []
+            return TabInfo(
+                tabID: tabID,
+                workspaceID: space.workspaceID,
+                number: index + 1,
+                label: panes.first?.title ?? tabID,
+                focused: panes.contains { $0.focused == true },
+                paneCount: panes.count,
+                agentStatusRaw: panes.map(\.status).sorted { $0.sortBucket < $1.sortBucket }.first?.rawValue
+            )
+        }
+    }
+
+    var presentedTab: TabInfo? {
+        guard let space = presentedSpace else { return nil }
+        let tabs = tabs(in: space)
+        if let selectedTab, selectedTab.deviceID == space.deviceID,
+           let match = tabs.first(where: { $0.tabID == selectedTab.tabID }) {
+            return match
+        }
+        return tabs.first { $0.focused == true } ?? tabs.first
+    }
+
+    var presentedTabEntry: TabEntry? {
+        guard let tab = presentedTab, let space = presentedSpace, let device = device(space.deviceID)
+        else { return nil }
+        return TabEntry(device: device, tab: tab)
+    }
+
+    func panes(in tab: TabRef) -> [PaneInfo] {
+        session(tab.deviceID).panes.filter { $0.tabID == tab.tabID }
+    }
+
+    func layout(for tab: TabRef) -> PaneLayoutSnapshot {
+        let state = session(tab.deviceID)
+        if let match = state.layouts.first(where: { $0.tabID == tab.tabID }), !match.panes.isEmpty {
+            return match
+        }
+        let paneIDs = panes(in: tab).map(\.paneID)
+        let workspaceID = state.tabs.first { $0.tabID == tab.tabID }?.workspaceID
+            ?? state.panes.first { $0.tabID == tab.tabID }?.workspaceID
+            ?? ""
+        return .synthesized(
+            workspaceID: workspaceID,
+            tabID: tab.tabID,
+            paneIDs: paneIDs,
+            focusedPaneID: selectedPane?.deviceID == tab.deviceID ? selectedPane?.paneID : nil
+        )
+    }
+
     /// Show device badges only when more than one device is configured.
     var showsDeviceBadges: Bool {
         devices.count > 1
@@ -176,11 +286,65 @@ final class AppModel: ObservableObject {
 
     func selectSpace(_ ref: SpaceRef?) {
         selectedSpace = ref
-        if let entry = selectedEntry {
-            if ref == nil { return }
-            if entry.device.id == ref!.deviceID && entry.agent.workspaceID == ref!.workspaceID { return }
+        guard let ref else { return }
+        if let entry = selectedEntry,
+           entry.device.id == ref.deviceID && entry.agent.workspaceID == ref.workspaceID {
+            selectedTab = TabRef(deviceID: entry.device.id, tabID: entry.agent.tabID)
+            return
         }
-        selectedPane = visibleAgents.first?.ref
+        focusFirstTab(in: ref)
+    }
+
+    func selectAgent(_ entry: AgentEntry) {
+        selectedPane = entry.ref
+        selectedTab = TabRef(deviceID: entry.device.id, tabID: entry.agent.tabID)
+        if let space = selectedSpace,
+           space.deviceID != entry.device.id || space.workspaceID != entry.agent.workspaceID {
+            selectedSpace = nil
+        }
+    }
+
+    func selectTab(_ ref: TabRef, focusRemote: Bool = true) {
+        selectedTab = ref
+        if let tab = session(ref.deviceID).tabs.first(where: { $0.tabID == ref.tabID }) {
+            if let space = selectedSpace,
+               space.deviceID != ref.deviceID || space.workspaceID != tab.workspaceID {
+                selectedSpace = SpaceRef(deviceID: ref.deviceID, workspaceID: tab.workspaceID)
+            }
+        }
+        let layout = layout(for: ref)
+        let paneID = layout.focusedPaneID
+            ?? layout.panes.first?.paneID
+            ?? panes(in: ref).first?.paneID
+        if let paneID {
+            selectedPane = PaneRef(deviceID: ref.deviceID, paneID: paneID)
+        }
+        guard focusRemote, let device = device(ref.deviceID) else { return }
+        Task {
+            try? await service(for: device).focusTab(tabID: ref.tabID)
+        }
+    }
+
+    func selectPane(_ ref: PaneRef) {
+        selectedPane = ref
+        if let info = paneInfo(ref), let tabID = info.tabID {
+            selectedTab = TabRef(deviceID: ref.deviceID, tabID: tabID)
+        }
+    }
+
+    private func focusFirstTab(in space: SpaceRef) {
+        let tabs = tabs(in: space)
+        let active = session(space.deviceID).workspaces
+            .first { $0.workspaceID == space.workspaceID }?.activeTabID
+        let tabID = active
+            ?? tabs.first { $0.focused == true }?.tabID
+            ?? tabs.first?.tabID
+        if let tabID {
+            selectTab(TabRef(deviceID: space.deviceID, tabID: tabID), focusRemote: false)
+        } else {
+            selectedTab = nil
+            selectedPane = visibleAgents.first?.ref
+        }
     }
 
     func setDeviceFilter(_ id: UUID?) {
@@ -188,8 +352,15 @@ final class AppModel: ObservableObject {
         if let id, let space = selectedSpace, space.deviceID != id {
             selectedSpace = nil
         }
+        if let id, let tab = selectedTab, tab.deviceID != id {
+            selectedTab = nil
+        }
         if let id, let entry = selectedEntry, entry.device.id != id {
             selectedPane = visibleAgents.first?.ref
+            if let pane = selectedPane, let tabID = paneInfo(pane)?.tabID
+                ?? session(pane.deviceID).agents.first(where: { $0.paneID == pane.paneID })?.tabID {
+                selectedTab = TabRef(deviceID: pane.deviceID, tabID: tabID)
+            }
         }
     }
 
@@ -200,6 +371,45 @@ final class AppModel: ObservableObject {
         }
         selectedSpace = nil
         selectedPane = ref
+        if let info = paneInfo(ref), let tabID = info.tabID {
+            selectedTab = TabRef(deviceID: ref.deviceID, tabID: tabID)
+        } else if let agent = session(ref.deviceID).agents.first(where: { $0.paneID == ref.paneID }) {
+            selectedTab = TabRef(deviceID: ref.deviceID, tabID: agent.tabID)
+        }
+    }
+
+    private func reconcileSelection(deviceID: UUID) {
+        if let space = selectedSpace, space.deviceID == deviceID,
+           !session(deviceID).workspaces.contains(where: { $0.workspaceID == space.workspaceID }) {
+            selectedSpace = nil
+        }
+        if let tab = selectedTab, tab.deviceID == deviceID,
+           !session(deviceID).tabs.contains(where: { $0.tabID == tab.tabID }) {
+            selectedTab = nil
+        }
+        let paneStillExists: Bool = {
+            guard let selected = selectedPane, selected.deviceID == deviceID else { return true }
+            return session(deviceID).panes.contains(where: { $0.paneID == selected.paneID })
+                || session(deviceID).agents.contains(where: { $0.paneID == selected.paneID })
+        }()
+        if !paneStillExists {
+            selectedPane = nil
+        }
+        if selectedTab == nil, let space = presentedSpace, space.deviceID == deviceID {
+            focusFirstTab(in: space)
+        } else if selectedPane == nil, let tab = selectedTab, tab.deviceID == deviceID {
+            let paneID = layout(for: tab).visiblePanes.first?.paneID ?? panes(in: tab).first?.paneID
+            if let paneID {
+                selectedPane = PaneRef(deviceID: deviceID, paneID: paneID)
+            }
+        } else if selectedPane == nil {
+            selectedPane = visibleAgents.first?.ref
+        }
+        if selectedTab == nil, let pane = selectedPane, pane.deviceID == deviceID {
+            if let tabID = paneInfo(pane)?.tabID ?? session(deviceID).agents.first(where: { $0.paneID == pane.paneID })?.tabID {
+                selectedTab = TabRef(deviceID: deviceID, tabID: tabID)
+            }
+        }
     }
 
     // MARK: - Lifecycle
@@ -353,6 +563,7 @@ final class AppModel: ObservableObject {
         store.save(devices)
         if deviceFilter == device.id { deviceFilter = nil }
         if selectedSpace?.deviceID == device.id { selectedSpace = nil }
+        if selectedTab?.deviceID == device.id { selectedTab = nil }
         if selectedPane?.deviceID == device.id { selectedPane = visibleAgents.first?.ref }
     }
 
@@ -373,18 +584,10 @@ final class AppModel: ObservableObject {
             )
             sessions[deviceID]?.agents = snapshot.agents
             sessions[deviceID]?.workspaces = snapshot.workspaces
+            sessions[deviceID]?.tabs = snapshot.tabs ?? []
             sessions[deviceID]?.panes = snapshot.panes ?? []
-            if let selected = selectedPane, selected.deviceID == deviceID,
-               !snapshot.agents.contains(where: { $0.paneID == selected.paneID }) {
-                selectedPane = nil
-            }
-            if let space = selectedSpace, space.deviceID == deviceID,
-               !snapshot.workspaces.contains(where: { $0.workspaceID == space.workspaceID }) {
-                selectedSpace = nil
-            }
-            if selectedPane == nil {
-                selectedPane = visibleAgents.first?.ref
-            }
+            sessions[deviceID]?.layouts = snapshot.layouts ?? []
+            reconcileSelection(deviceID: deviceID)
         } catch {
             sessions[deviceID]?.connection = .failed(error.localizedDescription)
         }
@@ -469,6 +672,9 @@ final class AppModel: ObservableObject {
                     try await self.service(for: entry.device)
                         .closeWorkspace(workspaceID: entry.workspace.workspaceID)
                     if self.selectedSpace == entry.ref { self.selectedSpace = nil }
+                    if self.selectedTab?.deviceID == entry.device.id {
+                        self.selectedTab = nil
+                    }
                     await self.refresh(entry.device.id)
                 } catch {
                     self.actionError = error.localizedDescription
@@ -496,7 +702,82 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func requestCloseTab(_ entry: TabEntry) {
+        closeRequest = CloseRequest(
+            title: "Close tab \"\(entry.tab.label)\"?",
+            message: "Every pane in this tab will be closed. The last tab in a space cannot be closed."
+        ) { [weak self] in
+            guard let self else { return }
+            Task {
+                do {
+                    try await self.service(for: entry.device).closeTab(tabID: entry.tab.tabID)
+                    if self.selectedTab == entry.ref { self.selectedTab = nil }
+                    await self.refresh(entry.device.id)
+                } catch {
+                    self.actionError = error.localizedDescription
+                }
+            }
+        }
+    }
+
     // MARK: - Actions
+
+    func renameTab(_ entry: TabEntry, label: String) {
+        let label = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !label.isEmpty, label != entry.tab.label else { return }
+        Task {
+            do {
+                try await service(for: entry.device).renameTab(tabID: entry.tab.tabID, label: label)
+                await refresh(entry.device.id)
+            } catch {
+                actionError = error.localizedDescription
+            }
+        }
+    }
+
+    func createTab(in space: SpaceRef, label: String? = nil) {
+        guard let device = device(space.deviceID) else { return }
+        Task {
+            do {
+                let created = try await service(for: device).createTabDetails(
+                    workspaceID: space.workspaceID,
+                    cwd: nil,
+                    label: label
+                )
+                await refresh(device.id)
+                if let tabID = created.tabID {
+                    selectedTab = TabRef(deviceID: device.id, tabID: tabID)
+                }
+                selectedPane = PaneRef(deviceID: device.id, paneID: created.paneID)
+            } catch {
+                actionError = error.localizedDescription
+            }
+        }
+    }
+
+    func createTabInPresentedSpace() {
+        guard let space = presentedSpace else {
+            showNewSpace = true
+            return
+        }
+        createTab(in: space)
+    }
+
+    func splitPane(_ ref: PaneRef, direction: SplitDirection) {
+        guard let device = device(ref.deviceID) else { return }
+        Task {
+            do {
+                let newPane = try await service(for: device).splitPane(
+                    paneID: ref.paneID,
+                    direction: direction
+                )
+                await refresh(device.id)
+                selectedPane = PaneRef(deviceID: device.id, paneID: newPane)
+            } catch {
+                actionError = error.localizedDescription
+            }
+        }
+    }
 
     func renameSpace(_ entry: SpaceEntry, label: String) {
         let label = label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -570,6 +851,9 @@ final class AppModel: ObservableObject {
                     )
                 }
                 await refresh(device.id)
+                if let tabID = session(device.id).panes.first(where: { $0.paneID == pane })?.tabID {
+                    selectedTab = TabRef(deviceID: device.id, tabID: tabID)
+                }
                 selectedPane = PaneRef(deviceID: device.id, paneID: pane)
             } catch {
                 if let createdPane {

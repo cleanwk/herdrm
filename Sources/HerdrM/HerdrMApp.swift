@@ -38,6 +38,12 @@ struct HerdrMApp: App {
                     updaterController.checkForUpdates(nil)
                 }
             }
+            CommandGroup(after: .newItem) {
+                Button("New Tab") {
+                    NotificationCenter.default.post(name: .herdrmNewTab, object: nil)
+                }
+                .keyboardShortcut("t", modifiers: .command)
+            }
         }
 
         Settings {
