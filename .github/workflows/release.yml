@@ -89,7 +89,7 @@ jobs:
           PYEOF
           echo "--- notes.md ---"; cat notes.md
 
-      - name: Notarize and staple
+      - name: Notarize, staple, and package DMG
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -102,7 +102,23 @@ jobs:
             --password "$APPLE_APP_PASSWORD" --wait
           xcrun stapler staple "$APP"
           rm notarize.zip
-          ditto -c -k --keepParent "$APP" "herdrm-$VERSION.zip"
+
+          STAGE="$RUNNER_TEMP/dmg-stage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          ditto "$APP" "$STAGE/herdrm.app"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create \
+            -volname "herdrm $VERSION" \
+            -srcfolder "$STAGE" \
+            -ov -format UDZO \
+            -imagekey zlib-level=9 \
+            "herdrm-$VERSION.dmg"
+
+          xcrun notarytool submit "herdrm-$VERSION.dmg" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" --wait
+          xcrun stapler staple "herdrm-$VERSION.dmg"
 
       - name: Sign update and generate appcast
         env:
@@ -111,7 +127,7 @@ jobs:
           curl -sL -o sparkle.tar.xz "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
           mkdir -p sparkle && tar -xf sparkle.tar.xz -C sparkle
           printf '%s' "$SPARKLE_PRIVATE_KEY" > "$RUNNER_TEMP/ed_key"
-          SIG_ATTRS=$(./sparkle/bin/sign_update -f "$RUNNER_TEMP/ed_key" "herdrm-$VERSION.zip")
+          SIG_ATTRS=$(./sparkle/bin/sign_update -f "$RUNNER_TEMP/ed_key" "herdrm-$VERSION.dmg")
           rm "$RUNNER_TEMP/ed_key"
           PUBDATE=$(LC_ALL=en_US.UTF-8 date -u "+%a, %d %b %Y %H:%M:%S +0000")
           cat > appcast.xml <<EOF
@@ -130,9 +146,9 @@ jobs:
           $(cat notes.html)
                 ]]></description>
                 <enclosure
-                  url="https://github.com/${{ github.repository }}/releases/download/v$VERSION/herdrm-$VERSION.zip"
+                  url="https://github.com/${{ github.repository }}/releases/download/v$VERSION/herdrm-$VERSION.dmg"
                   $SIG_ATTRS
-                  type="application/octet-stream"/>
+                  type="application/x-apple-diskimage"/>
               </item>
             </channel>
           </rss>
@@ -143,7 +159,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            "herdrm-$VERSION.zip" appcast.xml \
+            "herdrm-$VERSION.dmg" appcast.xml \
             --title "herdrm $VERSION" --notes-file notes.md
 
       - name: Bump Homebrew cask
@@ -151,11 +167,12 @@ jobs:
           TAP_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
         run: |
           [ -n "$TAP_TOKEN" ] || { echo "TAP_GITHUB_TOKEN not set, skipping"; exit 0; }
-          SHA=$(shasum -a 256 "herdrm-$VERSION.zip" | cut -d' ' -f1)
+          SHA=$(shasum -a 256 "herdrm-$VERSION.dmg" | cut -d' ' -f1)
           git clone --depth 1 "https://x-access-token:$TAP_TOKEN@github.com/OwO-Network/homebrew-brew" tap
           cd tap
           sed -i '' -E "s|^  version \".*\"|  version \"$VERSION\"|" Casks/herdrm.rb
           sed -i '' -E "s|^  sha256 \".*\"|  sha256 \"$SHA\"|" Casks/herdrm.rb
+          sed -i '' -E 's/(herdrm-#\{version\}\.)zip/\1dmg/' Casks/herdrm.rb
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git commit -am "chore(herdrm): bump to $VERSION"

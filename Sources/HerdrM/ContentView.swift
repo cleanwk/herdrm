@@ -51,10 +51,14 @@ struct RootView: View {
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 980, minHeight: 620)
         .onAppear { model.start() }
+        .onReceive(NotificationCenter.default.publisher(for: .herdrmNewTab)) { _ in
+            model.createTabInPresentedSpace()
+        }
         .sheet(isPresented: $model.showAddDevice) { AddDeviceSheet(model: model) }
         .sheet(isPresented: $model.showNewAgent) { NewAgentSheet(model: model) }
         .sheet(isPresented: $model.showNewSpace) { NewSpaceSheet(model: model) }
         .sheet(item: $model.spaceToRename) { entry in RenameSpaceSheet(model: model, entry: entry) }
+        .sheet(item: $model.tabToRename) { entry in RenameTabSheet(model: model, entry: entry) }
         .sheet(item: $model.deviceToEdit) { device in EditDeviceSheet(model: model, device: device) }
         .sheet(item: $model.sshAuthenticationRequest) { request in
             SSHAuthenticationSheet(model: model, request: request)
@@ -94,6 +98,10 @@ enum TitlebarMetrics {
     static let trafficLightClearance: CGFloat = 78
 }
 
+extension Notification.Name {
+    static let herdrmNewTab = Notification.Name("dev.bybee.herdrm.newTab")
+}
+
 struct DetailView: View {
     @ObservedObject var model: AppModel
     @Binding var sidebarCollapsed: Bool
@@ -104,7 +112,7 @@ struct DetailView: View {
                 .background(Theme.contentBackground)
                 .zIndex(1)
             Rectangle().fill(Theme.hairline).frame(height: 1)
-            terminal
+            content
                 .clipped()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -121,30 +129,40 @@ struct DetailView: View {
                     sidebarCollapsed = false
                 }
             }
-            if let entry = model.selectedEntry {
-                let agent = entry.agent
-                statusGlyph(agent.status)
-                Text(agent.title)
+            if let space = model.presentedSpaceEntry {
+                let workspace = space.workspace
+                Image(systemName: "folder")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.textTertiary)
+                Text(workspace.label)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                     .layoutPriority(1)
-                    .help((agent.cwd as NSString?)?.abbreviatingWithTildeInPath ?? "")
-                Spacer(minLength: 12)
-                AgentKindBadge(kind: agent.agent)
-                Text("·")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Theme.textGhost)
-                Text(model.spaceName(deviceID: entry.device.id, workspaceID: agent.workspaceID))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Theme.textTertiary)
-                    .lineLimit(1)
-                if model.showsDeviceBadges {
-                    DeviceChip(device: entry.device)
+                if let tab = model.presentedTab {
+                    Text("·")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.textGhost)
+                    Text(tab.label)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
                 }
-                statusPill(agent.status)
+                Spacer(minLength: 12)
+                if let pane = model.selectedPane, let info = model.paneInfo(pane) {
+                    AgentKindBadge(kind: info.agent)
+                    if info.hasAgent {
+                        statusPill(info.status)
+                    }
+                } else if let entry = model.selectedEntry {
+                    AgentKindBadge(kind: entry.agent.agent)
+                    statusPill(entry.agent.status)
+                }
+                if model.showsDeviceBadges {
+                    DeviceChip(device: space.device)
+                }
             } else {
-                Text("No agent selected")
+                Text("No space selected")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Theme.textTertiary)
                 Spacer()
@@ -153,24 +171,6 @@ struct DetailView: View {
         .padding(.leading, sidebarCollapsed ? 10 : 14)
         .padding(.trailing, 12)
         .frame(height: TitlebarMetrics.height)
-    }
-
-    @ViewBuilder
-    private func statusGlyph(_ status: AgentStatus) -> some View {
-        switch status {
-        case .working:
-            SpinnerView(color: Theme.working).frame(width: 13, height: 13)
-        case .blocked:
-            Image(systemName: "exclamationmark.circle")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Theme.warning)
-        case .done:
-            Image(systemName: "checkmark")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(Theme.success)
-        case .idle, .unknown:
-            Circle().fill(Theme.textGhost).frame(width: 7, height: 7)
-        }
     }
 
     @ViewBuilder
@@ -193,32 +193,16 @@ struct DetailView: View {
         }
     }
 
-    // MARK: - Terminal
-
-    @AppStorage(TerminalDefaults.fontNameKey) private var terminalFontName = ""
-    @AppStorage(TerminalDefaults.fontSizeKey) private var terminalFontSize = TerminalDefaults.defaultFontSize
-    @AppStorage("terminal.mouseReporting") private var terminalMouseReporting = true
-    @Environment(\.colorScheme) private var colorScheme
+    // MARK: - Content
 
     @ViewBuilder
-    private var terminal: some View {
-        if let entry = model.selectedEntry {
-            AttachTerminalView(
-                device: entry.device,
-                paneID: entry.agent.paneID,
-                fontName: terminalFontName,
-                fontSize: terminalFontSize,
-                dark: colorScheme == .dark,
-                mouseReporting: terminalMouseReporting
-            )
-                .id("attach-\(entry.id)")
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Theme.terminalBackground)
+    private var content: some View {
+        if let space = model.presentedSpaceEntry {
+            WorkspaceLayoutView(model: model, space: space)
+                .id("space-\(space.id)")
         } else {
             VStack(spacing: 10) {
-                Image(systemName: "terminal")
+                Image(systemName: "rectangle.split.2x1")
                     .font(.system(size: 28, weight: .light))
                     .foregroundStyle(Theme.textGhost)
                 Text(placeholderText)
@@ -252,9 +236,9 @@ struct DetailView: View {
         case .failed(let reason): return reason
         default:
             if model.selectedSpace != nil && model.visibleAgents.isEmpty {
-                return "No agents in this space yet"
+                return "No tabs in this space yet"
             }
-            return "Select an agent, or start a new one"
+            return "Select a space or agent, or start a new one"
         }
     }
 
@@ -715,6 +699,55 @@ struct RenameSpaceSheet: View {
         }
         .frame(width: 400)
         .onAppear { name = entry.workspace.label }
+    }
+}
+
+struct RenameTabSheet: View {
+    @ObservedObject var model: AppModel
+    let entry: AppModel.TabEntry
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+
+    private var trimmedName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SheetHeader(
+                systemImage: "pencil",
+                title: "Rename Tab",
+                subtitle: "Rename \(entry.tab.label)"
+            )
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+
+            VStack(alignment: .leading, spacing: 8) {
+                SheetSectionLabel("NAME")
+                TextField("Tab name", text: $name)
+                    .textFieldStyle(.roundedBorder)
+            }
+            .padding(16)
+
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Rename") {
+                    model.renameTab(entry, label: name)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.accent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(trimmedName.isEmpty || trimmedName == entry.tab.label)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .frame(width: 400)
+        .onAppear { name = entry.tab.label }
     }
 }
 
